@@ -16,7 +16,7 @@ What the receipt contains:
 - **A verdict in plain sentences** — net hidden cost, dollars per $1,000
   traded, volume-weighted bps, share of fills worse than benchmark (worse +
   better + exactly-at-benchmark always adds up to the fills analyzed), cost
-  concentration ("5 fills account for 94% of the gross cost"), the single
+  concentration ("5 fills account for 84% of the gross cost"), the single
   worst fill with a Solscan link, the most expensive DEX by net dollars (with
   its per-fill bps next to it), and entries vs exits.
 - **The window, printed honestly.** The API returns a wallet's most recent
@@ -152,33 +152,45 @@ better + exactly-at-benchmark equals the fills analyzed.
 
 Captured against live CoinGecko data for the example wallet below.
 
-![FillCheck headline KPIs: hidden cost, basis points, volume, fills analyzed](docs/screenshot-1-kpis.png)
+![Hero and the receipt: plain-sentence verdict, net hidden cost, dollars per $1,000, basis points, robust stats](docs/screenshot-1-kpis.png)
 
-![Hidden cost broken down per DEX and per token](docs/screenshot-2-breakdown.png)
+![Slippage histogram on fixed bps bins with labeled overflow, and the cumulative gross vs net cost curve](docs/screenshot-2-breakdown.png)
 
-![Worst fills ranked, each linked to its Solscan transaction](docs/screenshot-3-worst-fills.png)
+![Cost by DEX and token, entries vs exits, and worst fills ranked, each linked to its Solscan transaction](docs/screenshot-3-worst-fills.png)
 
-![Methodology and honest assumptions panel](docs/screenshot-4-methodology.png)
+![Methodology and honest assumptions panel, with CoinGecko attribution](docs/screenshot-4-methodology.png)
 
 ## Example: a real public wallet
 
 Wallet: `FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT`
 
-Captured live on **11 Dec 2026** from the CoinGecko onchain API (not demo
-data) — the run shown in the screenshots above: **100 DEX trades returned,
-100 fills analyzed, 0 skipped** (71 buys, 29 sells), **$2,619.44 of volume**,
-**$24.01 of net hidden cost** ($68.74 gross on losing fills, partly offset by
-price improvement), **+91.6 bps** volume-weighted versus the 1-minute
-candle-open benchmark. Pump.fun fills accounted for most of the cost; the
-major AMMs (Orca, Raydium, Meteora) came in near zero. These are FillCheck
-calculations, not CoinGecko fields.
+Captured live on **11 Dec 2026 at 04:10 UTC** from the CoinGecko onchain API
+(not demo data) — the run shown in the screenshots above: **100 DEX trades
+returned, 100 fills analyzed, 0 skipped** (48 buys, 52 sells; 48 pools,
+9 DEXes, 26 tokens), **$2,100.65 of volume**, **$12.37 of net hidden cost**
+($5.89 per $1,000 traded; $98.12 gross on losing fills against $85.75 of
+price improvement), **+58.9 bps** volume-weighted versus the 1-minute
+candle-open benchmark. The typical fill was only **+1.2 bps** (median) —
+the cost was concentrated, not spread out: **5 fills accounted for 84% of
+the gross cost**, and the worst single fill, a TRUST sell on pump.fun at
+**+5,737.1 bps**, cost **$39.94 on $69.61 of volume**. By net dollars,
+pump.fun was the most expensive venue ($22.92 over 31 fills, +427.3 bps);
+the major AMMs (Orca, Raydium, Meteora) came in near zero. 22 of the 100
+fills sat in the histogram's labeled overflow bins beyond ±500 bps. These
+are FillCheck calculations, not CoinGecko fields.
 
 Expect the numbers to move if you run it again — a lot, and fast. This wallet
-trades like a bot (its 100 most recent trades spanned about nine seconds in
-the capture above), so the "recent trades" window rolls forward almost
-immediately, and upstream data can be revised. The
-point is that every fill behind the total is listed with its benchmark, its
-bps, and a Solscan link, so the arithmetic can be checked trade by trade.
+trades like a bot (its 100 most recent trades in this capture spanned exactly
+**ten seconds**, 2026-12-11 04:09:12 → 04:09:22 UTC, so the receipt calls it
+a snapshot, not a track record), the "recent trades" window rolls forward
+almost immediately, and upstream data can be revised. For contrast, the
+larger-volume example wallet (`DADDyLEuVJtPACD5LcVGY46BMUvTGVNAUoKHox7Je2Ev`)
+run a minute later the same morning traded **$33,613.14 in 40 minutes** and
+finished **$51.33 ahead** of benchmark (−15.3 bps), its costliest fill a
+$6,018.71 buy just +20.2 bps off — same bins, same math, opposite execution.
+The point is that every fill behind either total is listed with its
+benchmark, its bps, and a Solscan link, so the arithmetic can be checked
+trade by trade.
 
 Try it directly with a shareable deep link — `/?wallet=<solana-address>`
 pre-fills the input and runs the live analysis:
