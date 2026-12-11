@@ -1,10 +1,44 @@
 # FillCheck — Solana Slippage Autopsy
 
-Paste a Solana wallet address. FillCheck pulls the wallet's DEX trades from the
-CoinGecko onchain API, compares each fill's executed price against the pool's
-market price at that minute, and totals the **hidden slippage cost** — in basis
-points and USD, broken down per DEX and per token, with the worst fills ranked
-and every fill linked to its transaction on Solscan.
+Charts show the market price. FillCheck shows what a wallet **actually paid**.
+
+Paste a Solana wallet address (or click one of three public example wallets —
+very active, larger-volume, quiet — analyzed live). FillCheck pulls the
+wallet's DEX trades from the CoinGecko onchain API, re-prices every fill
+against the pool's market price at the start of that minute, and hands you the
+receipt. This is an execution-cost autopsy, not another price screener: no
+price lists, no signals, and no letter grade (grading a wallet would need a
+cross-wallet population benchmark we do not have, so any "B+" would be
+invented — everything here is arithmetic on the wallet's own fills).
+
+What the receipt contains:
+
+- **A verdict in plain sentences** — net hidden cost, dollars per $1,000
+  traded, volume-weighted bps, share of fills worse than benchmark (worse +
+  better + exactly-at-benchmark always adds up to the fills analyzed), cost
+  concentration ("5 fills account for 94% of the gross cost"), the single
+  worst fill with a Solscan link, the most expensive DEX by net dollars (with
+  its per-fill bps next to it), and entries vs exits.
+- **The window, printed honestly.** The API returns a wallet's most recent
+  trades, so a hyperactive wallet's 100 trades can span *ten seconds* while a
+  quiet wallet's five span a week. Every receipt states the exact span in UTC
+  and calls a short one a snapshot, not a track record.
+- **Robust statistics** the mean cannot bully: median fill, 90th percentile,
+  fills over 100 bps, best/worst, distinct pools/DEXes/tokens.
+- **Two hand-rolled SVG charts** (zero dependencies): a slippage histogram on
+  the *same fixed bps bins for every wallet*, outliers kept in labeled
+  ±500 bps overflow bins rather than clipped; and a cumulative cost curve that
+  steps once per fill in chronological order (gross vs net), with an elapsed-
+  time axis when the whole window is seconds long.
+- **Evidence you can take away**: cost by DEX and token (duplicate memecoin
+  symbols disambiguated by mint), worst fills ranked, every analyzed fill in a
+  sortable/filterable table, CSV and JSON export of the full analysis, and a
+  copyable `?wallet=` share link. Every fill links to its transaction on
+  Solscan — we verified a worst-fill signature against Solana mainnet RPC
+  (slot, block time, and wallet all matched the receipt).
+- **Honest states**: a real elapsed-time clock while dozens of pools are
+  queried (no fake progress bar), a proper empty state for zero-trade wallets
+  instead of NaNs, and skipped trades counted with reasons.
 
 Built during the **CoinGecko × Superteam Long Tail hackathon** (build window
 from 1 Dec 2026), Trading & Financial Markets track. All code in this repo was
@@ -52,8 +86,11 @@ Endpoints used:
    hash, buy/sell kind, token addresses/amounts, executed USD prices, and
    volume in USD.
 2. **Pool OHLCV** — `GET /onchain/networks/solana/pools/{pool}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&before_timestamp=…`
-   One-minute candles for each pool the wallet traded in, paged backwards
-   (max 5 pages/pool) until they cover the wallet's trade window. The candle
+   One-minute candles for each pool the wallet traded in, sized to the
+   wallet's actual trade window (a nine-second window does not need 1,000
+   candles per pool) and paged backwards (max 5 pages/pool) until they cover
+   it. Pools are fetched through a bounded work queue (12 in flight), not
+   fixed batches, so one slow pool cannot stall the rest. The candle
    `open` is the benchmark market price; `meta.base` identifies which token
    the USD candle prices.
 
@@ -89,15 +126,27 @@ linking to coingecko.com) is shown in the footer wherever data is displayed.
 - **Skipped, never invented**: trades with missing/zero prices, no candle for
   their minute, an anomalous flag, or whose asset is not the pool's base token
   (USD candles price the base token only) are excluded and counted with reasons
-  in the UI. Caps: 200 trades, 25 pools per analysis.
+  in the UI. Caps: 200 trades, 100 pools per analysis.
 - **Limitations**: this does not separate AMM price impact, LP/aggregator
   fees, MEV, or intra-minute market movement — "cost" means "worse than that
   minute's open", bundling all of those. The same methodology panel is shown
   in the app itself.
 
-The pure math lives in `lib.mjs` and is covered by `test.mjs` (`npm test`):
-buy/sell sign conventions, bps/USD conversion, aggregation per DEX/token,
-benchmark candle selection, and edge cases (zero/missing prices skipped).
+- **Receipt definitions**: "most expensive DEX" = largest *net* dollar cost
+  in the window; "worst fill" = largest single USD cost (none is shown when no
+  fill was costly); concentration = top fills' share of gross cost; median and
+  90th percentile are per-fill and unweighted, so one whale trade cannot hide
+  fifty bad small ones. Histogram bins are fixed at
+  −500/−250/−100/−50/−25/0/+25/+50/+100/+250/+500 bps with labeled overflow
+  bins beyond ±500.
+
+The pure math lives in `lib.mjs` and is covered by `test.mjs` (`npm test`,
+20 tests): buy/sell sign conventions, bps/USD conversion, aggregation per
+DEX/token/side, benchmark candle selection, median/percentile, histogram
+binning including boundaries and overflow, cumulative series, receipt math
+(per-$1,000, concentration, defined most-expensive DEX), empty and
+all-favorable wallets (nulls, never NaN), and the guarantee that worse +
+better + exactly-at-benchmark equals the fills analyzed.
 
 ## Screenshots
 
@@ -155,10 +204,10 @@ server binds `process.env.PORT` when the host provides one.
 
 ```
 server.mjs        Zero-dependency Node server: static files + CoinGecko proxy + /api/analyze
-lib.mjs           Pure slippage math (normalize, benchmark, bps/USD, aggregation)
+lib.mjs           Pure math (normalize, benchmark, bps/USD, receipt, robust stats, chart series)
 sample.mjs        Deterministic, clearly-labeled illustrative demo data
 test.mjs          node:test suite for lib.mjs + sample
-public/           Vanilla HTML/CSS/JS frontend (dark trading-terminal UI)
+public/           Vanilla HTML/CSS/JS frontend, hand-rolled SVG charts, zero deps
 docs/             Screenshots captured against live CoinGecko data
 render.yaml       Render Blueprint (free web service; API key via dashboard)
 Procfile          Start command for Procfile-based hosts

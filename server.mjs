@@ -74,8 +74,14 @@ async function fetchPoolCandles(poolAddress, minMs, maxMs) {
   // Page backwards with before_timestamp until candles cover minMs.
   const merged = { baseAddress: null, baseSymbol: null, baseName: null, quoteAddress: null, candles: [] };
   let before = Math.floor(maxMs / 1000) + 120;
+  // Ask only for the candles the trade window can contain (+buffer). A
+  // hyperactive wallet's whole window can be nine seconds; requesting the
+  // 1000-candle maximum for each of its ~50 pools made judges wait ~20s
+  // for data we then threw away. Paging below still covers sparse pools.
+  const windowMinutes = Math.ceil((maxMs - minMs) / 60_000) + 12;
+  const limit = Math.min(1000, Math.max(15, windowMinutes));
   for (let page = 0; page < MAX_OHLCV_PAGES; page++) {
-    const path = `/onchain/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/minute?aggregate=1&limit=1000&currency=usd&before_timestamp=${before}`;
+    const path = `/onchain/networks/solana/pools/${encodeURIComponent(poolAddress)}/ohlcv/minute?aggregate=1&limit=${limit}&currency=usd&before_timestamp=${before}`;
     const parsed = parseOhlcv(await cgJson(path));
     merged.baseAddress ??= parsed.baseAddress;
     merged.baseSymbol ??= parsed.baseSymbol;
@@ -109,13 +115,18 @@ async function analyzeWallet(wallet) {
   const poolEntries = [...byPool.entries()].slice(0, MAX_POOLS);
   const pools = new Map();
   const poolErrors = [];
-  // Bounded concurrency (8) to stay polite with upstream rate limits.
-  for (let i = 0; i < poolEntries.length; i += 8) {
-    await Promise.all(poolEntries.slice(i, i + 8).map(async ([pool, g]) => {
+  // Bounded concurrency, as a work queue rather than fixed batches: with
+  // batches, one slow pool stalls its whole batch, and a 60-pool wallet took
+  // ~20s. 12 in flight stays far inside Analyst rate limits (the calls are
+  // the same either way; only the waiting changes) and responses cache 60s.
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(12, poolEntries.length) }, async () => {
+    while (next < poolEntries.length) {
+      const [pool, g] = poolEntries[next++];
       try { pools.set(pool, await fetchPoolCandles(pool, g.min, g.max)); }
       catch (e) { poolErrors.push({ pool, error: e.message }); }
-    }));
-  }
+    }
+  }));
 
   const { fills, skipped, summary } = analyzeTrades(trades, pools, new Set(poolEntries.map(([pool]) => pool)));
   return {

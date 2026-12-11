@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { normalizeTrade, parseOhlcv, benchmarkFor, slippage, analyzeTrades, summarize, isSolanaAddress } from "./lib.mjs";
+import { normalizeTrade, parseOhlcv, benchmarkFor, slippage, analyzeTrades, summarize, isSolanaAddress,
+  median, percentile, histogramBps, cumulativeCost, HISTOGRAM_EDGES } from "./lib.mjs";
 import { buildSampleAnalysis, SAMPLE_LABEL } from "./sample.mjs";
 
 const close = (a, b, eps = 1e-9) => Math.abs(a - b) < eps;
@@ -139,4 +140,144 @@ test("isSolanaAddress sanity check", () => {
   assert.ok(!isSolanaAddress("0x1234"));
   assert.ok(!isSolanaAddress("not an address!"));
   assert.ok(!isSolanaAddress(""));
+});
+
+// ---------- robust stats / receipt / charts data ----------
+
+const fill = (over = {}) => ({
+  kind: "buy", dex: "raydium", assetAddress: "T1", poolAddress: "P1",
+  volumeUsd: 1000, slippageBps: 0, costUsd: 0, timestampMs: 0, ...over,
+});
+
+test("median and nearest-rank percentile, including empty input", () => {
+  assert.equal(median([3, 1, 2]), 2);
+  assert.equal(median([4, 1, 3, 2]), 2.5);
+  assert.equal(median([]), null);
+  assert.equal(median([NaN, Infinity]), null);
+  assert.equal(percentile([10, 20, 30, 40, 50, 60, 70, 80, 90, 100], 90), 90);
+  assert.equal(percentile([5], 90), 5);
+  assert.equal(percentile([], 90), null);
+});
+
+test("histogram uses fixed bins, [lo,hi) boundaries, labeled overflow", () => {
+  const h = histogramBps([
+    fill({ slippageBps: -900 }),   // underflow
+    fill({ slippageBps: -500 }),   // boundary: belongs to [-500,-250)
+    fill({ slippageBps: -1 }),
+    fill({ slippageBps: 0 }),      // boundary: belongs to [0,25), not negative side
+    fill({ slippageBps: 24.999 }),
+    fill({ slippageBps: 25 }),
+    fill({ slippageBps: 499.9 }),
+    fill({ slippageBps: 500 }),    // overflow
+    fill({ slippageBps: 4200 }),   // overflow, never dropped
+    fill({ slippageBps: NaN }),    // not counted
+  ]);
+  assert.equal(h.counted, 9);
+  assert.equal(h.bins.length, HISTOGRAM_EDGES.length + 1);
+  assert.equal(h.bins[0].count, 1);
+  assert.equal(h.bins[0].overflow, true);
+  assert.match(h.bins[0].label, /< -500/);
+  assert.equal(h.bins[1].count, 1);                    // -500
+  assert.equal(h.bins.find((b) => b.lo === -25).count, 1);
+  assert.equal(h.bins.find((b) => b.lo === 0).count, 2);
+  assert.equal(h.bins.find((b) => b.lo === 25).count, 1);
+  assert.equal(h.bins.at(-1).count, 2);
+  assert.match(h.bins.at(-1).label, />= \+500/);
+  assert.equal(h.bins.reduce((s, b) => s + b.count, 0), 9);
+});
+
+test("cumulative cost is chronological, gross never decreases, exclusions counted", () => {
+  const c = cumulativeCost([
+    fill({ timestampMs: 3000, costUsd: -2, volumeUsd: 100 }),
+    fill({ timestampMs: 1000, costUsd: 5, volumeUsd: 100 }),
+    fill({ timestampMs: 2000, costUsd: 3, volumeUsd: 200 }),
+    fill({ timestampMs: 4000, costUsd: null }),          // excluded, not zero-plotted
+  ]);
+  assert.equal(c.excluded, 1);
+  assert.deepEqual(c.points.map((p) => p.timestampMs), [1000, 2000, 3000]);
+  assert.deepEqual(c.points.map((p) => p.cumulativeNetCostUsd), [5, 8, 6]);
+  assert.deepEqual(c.points.map((p) => p.cumulativeGrossCostUsd), [5, 8, 8]);
+  assert.equal(c.points.at(-1).cumulativeVolumeUsd, 400);
+});
+
+test("receipt math: per-$1000, shares, concentration, defined most-expensive DEX", () => {
+  const s = summarize([
+    fill({ dex: "pump_fun", assetAddress: "A", poolAddress: "P1", volumeUsd: 1000, slippageBps: 300, costUsd: 30, timestampMs: 1000, txHash: "TXWORST" }),
+    fill({ dex: "pump_fun", assetAddress: "A", poolAddress: "P1", volumeUsd: 1000, slippageBps: 100, costUsd: 10, timestampMs: 2000 }),
+    fill({ dex: "orca", assetAddress: "B", poolAddress: "P2", kind: "sell", volumeUsd: 2000, slippageBps: -50, costUsd: -10, timestampMs: 61_000 }),
+    fill({ dex: "orca", assetAddress: "B", poolAddress: "P2", volumeUsd: 1000, slippageBps: 20, costUsd: 2, timestampMs: 62_000 }),
+  ]);
+  assert.ok(close(s.netCostUsd, 32));
+  assert.ok(close(s.costPer1000UsdVolume, 6.4));        // 32 / 5000 * 1000
+  assert.ok(close(s.grossPer1000UsdVolume, 8.4));
+  assert.ok(close(s.worseShare, 0.75));
+  assert.equal(s.over100Bps.count, 1);                   // strictly > 100, the 100.0 fill excluded
+  assert.ok(close(s.medianBps, 60));                     // (-50,20,100,300) -> 60
+  assert.ok(close(s.concentration.top1ShareOfGross, 30 / 42));
+  assert.ok(close(s.concentration.top5ShareOfGross, 1));
+  assert.equal(s.concentration.top5Count, 3);
+  assert.equal(s.receipt.worstFill.txHash, "TXWORST");
+  assert.equal(s.receipt.mostExpensiveDex.key, "pump_fun"); // largest NET dollars, defined in UI
+  assert.equal(s.receipt.cheapestDex.key, "orca");       // net -8: improvement beat its costs
+});
+
+test("window and distinct counts describe the analyzed fills honestly", () => {
+  const s = summarize([
+    fill({ timestampMs: 10_000, poolAddress: "P1", dex: "a", assetAddress: "T1" }),
+    fill({ timestampMs: 19_000, poolAddress: "P2", dex: "b", assetAddress: "T1" }),
+    fill({ timestampMs: 15_000, poolAddress: "P2", dex: "b", assetAddress: "T2" }),
+  ]);
+  assert.deepEqual(s.window, { startMs: 10_000, endMs: 19_000, durationMs: 9_000 });
+  assert.deepEqual(s.counts, { pools: 2, dexes: 2, tokens: 2 });
+});
+
+test("empty summary has nulls and empty series, never NaN", () => {
+  const s = summarize([]);
+  assert.equal(s.tradesAnalyzed, 0);
+  assert.equal(s.medianBps, null);
+  assert.equal(s.p90Bps, null);
+  assert.equal(s.worseShare, null);
+  assert.equal(s.costPer1000UsdVolume, null);
+  assert.equal(s.window, null);
+  assert.equal(s.receipt.worstFill, null);
+  assert.equal(s.receipt.mostExpensiveDex, null);
+  assert.equal(s.concentration.top5ShareOfGross, null);
+  assert.equal(s.histogram.counted, 0);
+  assert.deepEqual(s.cumulative.points, []);
+  assert.ok(!JSON.stringify(s).includes("NaN"));
+});
+
+test("all-favorable wallet: no invented worst fill or expensive DEX", () => {
+  const s = summarize([
+    fill({ slippageBps: -40, costUsd: -4, timestampMs: 1 }),
+    fill({ slippageBps: -10, costUsd: -1, timestampMs: 2 }),
+  ]);
+  assert.equal(s.receipt.worstFill, null);
+  assert.equal(s.receipt.mostExpensiveDex, null);
+  assert.ok(s.costPer1000UsdVolume < 0);
+  assert.equal(s.concentration.costlyFills, 0);
+});
+
+test("bySide splits buy/sell cost and median", () => {
+  const s = summarize([
+    fill({ kind: "buy", slippageBps: 100, costUsd: 10, volumeUsd: 1000, timestampMs: 1 }),
+    fill({ kind: "sell", slippageBps: 200, costUsd: 20, volumeUsd: 1000, timestampMs: 2 }),
+    fill({ kind: "sell", slippageBps: 0, costUsd: 0, volumeUsd: 1000, timestampMs: 3 }),
+  ]);
+  const [buy, sell] = s.bySide;
+  assert.equal(buy.trades, 1); assert.ok(close(buy.netCostUsd, 10));
+  assert.equal(sell.trades, 2); assert.ok(close(sell.netCostUsd, 20));
+  assert.ok(close(sell.medianBps, 100));
+  assert.ok(close(sell.avgSlippageBps, 100));
+});
+
+test("worse + better + exactly-at-benchmark always adds up to fills analyzed", () => {
+  const s = summarize([
+    fill({ slippageBps: 50, costUsd: 5, timestampMs: 1 }),
+    fill({ slippageBps: -50, costUsd: -5, timestampMs: 2 }),
+    fill({ slippageBps: 0, costUsd: 0, timestampMs: 3 }),
+    fill({ slippageBps: 0, costUsd: 0, timestampMs: 4 }),
+  ]);
+  assert.equal(s.atBenchmark, 2);
+  assert.equal(s.worseThanBenchmark + s.betterThanBenchmark + s.atBenchmark, s.tradesAnalyzed);
 });

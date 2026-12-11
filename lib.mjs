@@ -193,18 +193,90 @@ function finalizeBuckets(map) {
     .sort((a, b) => b.netCostUsd - a.netCostUsd);
 }
 
+// ---------- robust statistics (all derived from the fills themselves) ----------
+// Deliberately NO letter grade and NO population benchmark: we have no
+// cross-wallet dataset to grade against, so any "B+" would be invented.
+// Every figure below is arithmetic on this wallet's own analyzed fills.
+
+/** Median of finite numbers, or null when there are none. */
+export function median(values) {
+  const v = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (v.length === 0) return null;
+  const mid = v.length >> 1;
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+}
+
+/** Nearest-rank percentile (p in 0..100) of finite numbers, or null. */
+export function percentile(values, p) {
+  const v = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (v.length === 0) return null;
+  const idx = Math.min(v.length - 1, Math.max(0, Math.ceil((p / 100) * v.length) - 1));
+  return v[idx];
+}
+
+// Fixed bps bin edges — the SAME scale for every wallet, so two autopsies are
+// directly comparable. Outliers are never clipped away silently: they land in
+// explicitly labeled overflow bins ("< -500" / ">= +500"). Bins are [lo, hi).
+export const HISTOGRAM_EDGES = [-500, -250, -100, -50, -25, 0, 25, 50, 100, 250, 500];
+
+export function histogramBps(fills) {
+  const bins = [];
+  bins.push({ lo: null, hi: HISTOGRAM_EDGES[0], label: `< ${HISTOGRAM_EDGES[0]}`, overflow: true, count: 0 });
+  for (let i = 0; i < HISTOGRAM_EDGES.length - 1; i++) {
+    const lo = HISTOGRAM_EDGES[i], hi = HISTOGRAM_EDGES[i + 1];
+    bins.push({ lo, hi, label: `${lo > 0 ? "+" : ""}${lo} to ${hi > 0 ? "+" : ""}${hi}`, overflow: false, count: 0 });
+  }
+  const last = HISTOGRAM_EDGES[HISTOGRAM_EDGES.length - 1];
+  bins.push({ lo: last, hi: null, label: `>= +${last}`, overflow: true, count: 0 });
+
+  let counted = 0;
+  for (const f of fills) {
+    const b = f?.slippageBps;
+    if (!Number.isFinite(b)) continue;
+    const bin = bins.find((x) => (x.lo === null || b >= x.lo) && (x.hi === null || b < x.hi));
+    if (bin) { bin.count += 1; counted += 1; }
+  }
+  return { edges: [...HISTOGRAM_EDGES], bins, counted };
+}
+
+/**
+ * Cumulative hidden cost over trade time: gross (losing fills only) and net
+ * (after price improvement), one point per fill in chronological order.
+ * Fills without a computable USD cost or timestamp are excluded and counted,
+ * never plotted as zero.
+ */
+export function cumulativeCost(fills) {
+  const usable = fills
+    .filter((f) => Number.isFinite(f?.timestampMs) && Number.isFinite(f?.costUsd))
+    .sort((a, b) => a.timestampMs - b.timestampMs);
+  let net = 0, gross = 0, volume = 0;
+  const points = usable.map((f, i) => {
+    net += f.costUsd;
+    if (f.costUsd > 0) gross += f.costUsd;
+    volume += f.volumeUsd ?? 0;
+    return {
+      index: i + 1,
+      timestampMs: f.timestampMs,
+      cumulativeNetCostUsd: net,
+      cumulativeGrossCostUsd: gross,
+      cumulativeVolumeUsd: volume,
+    };
+  });
+  return { points, excluded: fills.length - usable.length };
+}
+
 export function summarize(fills) {
   const byDex = new Map();
   const byToken = new Map();
   let volumeUsd = 0, netCostUsd = 0, grossCostUsd = 0, improvementUsd = 0, bpsWeighted = 0;
-  let buys = 0, sells = 0, worse = 0, better = 0;
+  let buys = 0, sells = 0, worse = 0, better = 0, atBenchmark = 0;
 
   for (const f of fills) {
     const vol = f.volumeUsd ?? 0;
     volumeUsd += vol;
     bpsWeighted += f.slippageBps * vol;
     if (f.kind === "buy") buys += 1; else sells += 1;
-    if (f.slippageBps > 0) worse += 1; else if (f.slippageBps < 0) better += 1;
+    if (f.slippageBps > 0) worse += 1; else if (f.slippageBps < 0) better += 1; else atBenchmark += 1;
     if (f.costUsd !== null) {
       netCostUsd += f.costUsd;
       if (f.costUsd > 0) grossCostUsd += f.costUsd; else improvementUsd += -f.costUsd;
@@ -219,18 +291,77 @@ export function summarize(fills) {
     .sort((a, b) => b.costUsd - a.costUsd)
     .slice(0, 10);
 
+  const byDexList = finalizeBuckets(byDex);
+  const byTokenList = finalizeBuckets(byToken);
+  const bpsValues = fills.map((f) => f.slippageBps).filter(Number.isFinite);
+  const times = fills.map((f) => f.timestampMs).filter(Number.isFinite);
+  const over100 = fills.filter((f) => f.slippageBps > 100).length;
+  // Cost concentration: how much of the gross cost came from a handful of
+  // fills. This is usually the actionable headline — fix five fills, not fifty.
+  const positiveCosts = fills.map((f) => f.costUsd).filter((c) => c !== null && c > 0).sort((a, b) => b - a);
+  const topShare = (n) => (grossCostUsd > 0
+    ? positiveCosts.slice(0, n).reduce((s, c) => s + c, 0) / grossCostUsd : null);
+  const side = (kind) => {
+    const fs = fills.filter((f) => f.kind === kind);
+    const vol = fs.reduce((s, f) => s + (f.volumeUsd ?? 0), 0);
+    return {
+      kind, trades: fs.length, volumeUsd: vol,
+      netCostUsd: fs.reduce((s, f) => s + (f.costUsd ?? 0), 0),
+      avgSlippageBps: vol > 0 ? fs.reduce((s, f) => s + f.slippageBps * (f.volumeUsd ?? 0), 0) / vol : null,
+      medianBps: median(fs.map((f) => f.slippageBps)),
+    };
+  };
+
   return {
     tradesAnalyzed: fills.length,
-    buys, sells, worseThanBenchmark: worse, betterThanBenchmark: better,
+    buys, sells, worseThanBenchmark: worse, betterThanBenchmark: better, atBenchmark, // worse+better+atBenchmark === tradesAnalyzed, always
     volumeUsd,
     netCostUsd,          // signed: positive = net hidden cost
     grossCostUsd,        // sum of losing fills only
     improvementUsd,      // sum of favorable fills (as positive number)
     avgSlippageBps: volumeUsd > 0 ? bpsWeighted / volumeUsd : null, // volume-weighted
     costShareOfVolumeBps: volumeUsd > 0 ? (netCostUsd / volumeUsd) * BPS : null,
-    byDex: finalizeBuckets(byDex),
-    byToken: finalizeBuckets(byToken),
+    byDex: byDexList,
+    byToken: byTokenList,
     worstFills,
+    // --- robust stats: the mean is hostage to one memecoin wick, these aren't
+    medianBps: median(bpsValues),
+    p90Bps: percentile(bpsValues, 90),   // 9 of 10 fills were at or below this
+    worstBps: bpsValues.length ? Math.max(...bpsValues) : null,
+    bestBps: bpsValues.length ? Math.min(...bpsValues) : null,
+    worseShare: fills.length ? worse / fills.length : null,
+    over100Bps: { count: over100, share: fills.length ? over100 / fills.length : null },
+    costPer1000UsdVolume: volumeUsd > 0 ? (netCostUsd / volumeUsd) * 1000 : null, // signed
+    grossPer1000UsdVolume: volumeUsd > 0 ? (grossCostUsd / volumeUsd) * 1000 : null,
+    counts: {
+      pools: new Set(fills.map((f) => f.poolAddress).filter(Boolean)).size,
+      dexes: byDexList.length,
+      tokens: byTokenList.length,
+    },
+    // The window the analyzed fills actually span. Shown honestly in the UI:
+    // 100 trades of a hyperactive wallet can cover seconds, not months, and
+    // a reader deserves to know which one they are looking at.
+    window: times.length ? {
+      startMs: Math.min(...times),
+      endMs: Math.max(...times),
+      durationMs: Math.max(...times) - Math.min(...times),
+    } : null,
+    concentration: {
+      costlyFills: positiveCosts.length,
+      top1ShareOfGross: topShare(1),
+      top5ShareOfGross: topShare(5),
+      top5Count: Math.min(5, positiveCosts.length),
+    },
+    bySide: [side("buy"), side("sell")],
+    // Receipt anchors. "Most expensive DEX" is defined, not vibes: the DEX
+    // with the largest NET dollar cost (null when no DEX cost anything net).
+    receipt: {
+      worstFill: worstFills[0] && worstFills[0].costUsd > 0 ? worstFills[0] : null,
+      mostExpensiveDex: byDexList.find((b) => b.netCostUsd > 0) ?? null,
+      cheapestDex: [...byDexList].reverse().find((b) => b.netCostUsd < 0) ?? null,
+    },
+    histogram: histogramBps(fills),
+    cumulative: cumulativeCost(fills),
   };
 }
 

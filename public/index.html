@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FillCheck — Solana Slippage Autopsy</title>
-<meta name="description" content="Paste a Solana wallet. FillCheck compares every DEX fill against the pool market price at that minute and totals the hidden slippage cost. Data by CoinGecko.">
+<meta name="description" content="Charts show the market price. FillCheck shows what a Solana wallet actually paid: every DEX fill audited against the pool's 1-minute market price, hidden cost in bps and dollars, each number linked to its transaction. Data by CoinGecko.">
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header class="topbar">
-  <div class="brand"><span class="logo">FC</span>
+  <div class="brand"><span class="logo" aria-hidden="true">FC</span>
     <div><h1>FillCheck</h1><p>Solana Slippage Autopsy</p></div>
   </div>
   <div class="mode-pill" id="modePill">checking server…</div>
@@ -17,25 +17,73 @@
 
 <main>
   <section class="panel hero">
-    <h2>How much did your fills <em>actually</em> cost you?</h2>
+    <p class="eyebrow">Execution-cost autopsy · not another price screener</p>
+    <h2>Charts show the market price.<br>This shows what <em>you</em> actually paid.</h2>
     <p class="lede">Paste a Solana wallet. FillCheck pulls its DEX trades from the CoinGecko onchain API,
-    compares each executed price with the pool's market price at that minute, and totals the hidden
-    slippage — in basis points and dollars, per DEX and per token. Every number traces back to a transaction.</p>
+    re-prices every fill against the pool's market price at the start of that minute, and hands you the receipt:
+    hidden cost in dollars and basis points, the handful of fills responsible, the DEX that took the most —
+    with every single number traceable to its transaction on Solscan. No price lists, no signals, no invented grades.</p>
     <form id="analyzeForm" autocomplete="off">
+      <label class="visually-hidden" for="walletInput">Solana wallet address</label>
       <input id="walletInput" type="text" inputmode="text" spellcheck="false"
-             placeholder="Solana wallet address (base58)" aria-label="Solana wallet address">
+             placeholder="Solana wallet address (base58)">
       <button type="submit" id="analyzeBtn" class="primary">Run autopsy</button>
       <button type="button" id="phantomBtn">Connect Phantom</button>
       <button type="button" id="demoBtn">Load demo</button>
     </form>
-    <p class="hint" id="formHint">Read-only. Phantom connect only reads your public address — no signing, no transactions.</p>
+
+    <div class="examples" id="examples">
+      <span class="examples-label" id="examplesLabel">No wallet handy? Audit a public one, live:</span>
+      <div class="example-row" role="group" aria-labelledby="examplesLabel">
+        <button type="button" class="example" data-wallet="FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT">
+          <strong>Very active wallet</strong>
+          <span>FHpcNS…wCT · its latest 100 trades can span seconds</span>
+        </button>
+        <button type="button" class="example" data-wallet="DADDyLEuVJtPACD5LcVGY46BMUvTGVNAUoKHox7Je2Ev">
+          <strong>Larger-volume wallet</strong>
+          <span>DADDyL…2Ev · tens of thousands of dollars per 100 trades</span>
+        </button>
+        <button type="button" class="example" data-wallet="GnjCBNnat81zFzsMKaXmZDJhbiprAgab22k44nrjzrVe">
+          <strong>Quiet wallet</strong>
+          <span>GnjCBN…rVe · only a handful of DEX trades</span>
+        </button>
+      </div>
+      <p class="hint">Public addresses, analyzed live on click — results move as these wallets keep trading.
+      Read-only either way: Phantom connect only reads your public address, no signing, no transactions.</p>
+    </div>
+
+    <div class="loading" id="loading" hidden role="status" aria-live="polite">
+      <span class="spinner" aria-hidden="true"></span>
+      <div>
+        <strong>Running the autopsy… <span id="loadingElapsed">0.0s</span></strong>
+        <p id="loadingNote">Fetching the wallet's DEX trades, then 1-minute candles for every pool it touched.
+        A quiet wallet takes a second or two; a hyperactive one spans 50+ pools, and dozens of CoinGecko calls can take 15–20 seconds. No fake progress bar; the clock is real.</p>
+      </div>
+    </div>
     <div class="banner demo-banner" id="demoBanner" hidden>⚠ Illustrative demo data — not real trades. Numbers below are invented to show the interface and math.</div>
-    <div class="banner error-banner" id="errorBanner" hidden></div>
+    <div class="banner error-banner" id="errorBanner" hidden role="alert"></div>
     <div class="banner info-banner" id="infoBanner" hidden></div>
   </section>
 
+  <section class="panel empty-state" id="emptyState" hidden></section>
+
   <section id="results" hidden>
+    <section class="panel receipt" id="receipt" aria-label="Verdict receipt"></section>
+
     <div class="kpis" id="kpis"></div>
+
+    <div class="grid2 charts">
+      <section class="panel">
+        <h3>Where the fills landed <span class="sub">slippage distribution, fixed bps bins</span></h3>
+        <div id="histogram"></div>
+        <p class="chart-note" id="histogramNote"></p>
+      </section>
+      <section class="panel">
+        <h3>How the cost piled up <span class="sub">cumulative, in trade order</span></h3>
+        <div id="cumulative"></div>
+        <p class="chart-note" id="cumulativeNote"></p>
+      </section>
+    </div>
 
     <div class="grid2">
       <section class="panel">
@@ -43,20 +91,41 @@
         <div id="byDex"></div>
       </section>
       <section class="panel">
-        <h3>Cost by token</h3>
+        <h3>Cost by token <span class="sub" id="byTokenSub"></span></h3>
         <div id="byToken"></div>
       </section>
     </div>
 
     <section class="panel">
-      <h3>Worst fills <span class="sub">(ranked by USD hidden cost)</span></h3>
+      <h3>Worst fills <span class="sub">ranked by USD hidden cost — check any of them on Solscan</span></h3>
       <div class="tablewrap"><table id="worstTable"></table></div>
     </section>
 
     <section class="panel">
       <h3>All analyzed fills</h3>
       <p class="sub" id="fillsMeta"></p>
+      <div class="controls">
+        <label>Side
+          <select id="sideFilter">
+            <option value="all">Buys + sells</option>
+            <option value="buy">Buys only</option>
+            <option value="sell">Sells only</option>
+          </select>
+        </label>
+        <label>Sort by
+          <select id="sortSelect">
+            <option value="time-desc">Newest first</option>
+            <option value="time-asc">Oldest first</option>
+            <option value="cost-desc">Hidden cost ($)</option>
+            <option value="bps-desc">Slippage (bps)</option>
+            <option value="volume-desc">Volume ($)</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" id="costlyOnly"> Only fills worse than benchmark</label>
+        <span class="controls-count" id="fillsCount" role="status"></span>
+      </div>
       <div class="tablewrap"><table id="fillsTable"></table></div>
+      <button type="button" id="showAllBtn" class="ghost" hidden></button>
     </section>
   </section>
 
@@ -66,10 +135,14 @@
       <li><strong>Trades:</strong> CoinGecko onchain wallet-trades endpoint for the pasted Solana wallet (Analyst plan). Executed price = the acquired asset's USD price on buys, the disposed asset's USD price on sells, as reported by CoinGecko.</li>
       <li><strong>Benchmark:</strong> the <em>open</em> of the pool's 1-minute OHLCV candle (USD, base token) containing the trade — the market price at the start of that minute, before fills inside the minute move it. This is an approximation of arrival price, not a quote you were shown.</li>
       <li><strong>Sign convention:</strong> positive bps = fill worse than benchmark (a cost). Buy: (executed − benchmark)/benchmark. Sell: (benchmark − executed)/benchmark. Negative = price improvement.</li>
-      <li><strong>USD cost</strong> = bps/10,000 × trade volume in USD. Volume is valued at executed prices, so this is a close approximation, not an exact counterfactual.</li>
-      <li><strong>Skipped, never invented:</strong> trades with missing/zero prices, no candle for their minute, anomalous flags, or whose asset is not the pool's base token (USD candles price the base token) are excluded and counted below the results.</li>
-      <li><strong>What this is not:</strong> it does not separate AMM price impact, LP/aggregator fees, MEV, or market movement inside the minute. A "cost" here means "worse than that minute's open", which bundles all of those. Slippage figures are FillCheck's own calculations, not CoinGecko fields.</li>
-      <li><strong>Caps:</strong> up to 200 most recent returned trades and 25 pools per analysis; responses cached 60s server-side.</li>
+      <li><strong>USD cost</strong> = bps/10,000 × trade volume in USD. Volume is valued at executed prices, so this is a close approximation, not an exact counterfactual. "Per $1,000 traded" is the same net cost divided by analyzed volume.</li>
+      <li><strong>Receipt definitions:</strong> "most expensive DEX" = the DEX with the largest <em>net</em> dollar cost in this window (its per-fill bps are shown next to it, because a big venue can top the dollar list while being cheap per trade). "Worst fill" = largest single USD cost. Concentration = the top fills' share of gross cost (losing fills only). Median and 90th percentile are per-fill, unweighted, so one huge trade cannot hide fifty bad small ones.</li>
+      <li><strong>No letter grade, on purpose:</strong> grading a wallet "B+" would need a cross-wallet population benchmark, and we don't have one. Everything here is arithmetic on this wallet's own fills — nothing is compared against an invented average trader.</li>
+      <li><strong>Charts:</strong> the histogram uses the same fixed bps bins for every wallet, so two autopsies are directly comparable; outliers land in labeled overflow bins (&lt; −500 / ≥ +500 bps), never silently clipped. The cumulative curve steps once per fill in chronological order — gross cost (losing fills) and net (after improvement).</li>
+      <li><strong>The window is part of the answer:</strong> the API returns a wallet's most recent trades, so for a hyperactive wallet 100 trades can cover seconds, while a quiet wallet's handful can cover weeks. The exact span is printed on every receipt — treat a seconds-long window as a snapshot, not a track record.</li>
+      <li><strong>Skipped, never invented:</strong> trades with missing/zero prices, no candle for their minute, anomalous flags, or whose asset is not the pool's base token (USD candles price the base token) are excluded and counted with reasons below the results.</li>
+      <li><strong>What this is not:</strong> it does not separate AMM price impact, LP/aggregator fees, MEV, or market movement inside the minute. A "cost" here means "worse than that minute's open", which bundles all of those. A wallet trading into fast-moving memecoins will look expensive partly because the market ran during its minutes. Slippage figures are FillCheck's own calculations, not CoinGecko fields.</li>
+      <li><strong>Caps:</strong> up to 200 most recent returned trades and 100 pools per analysis; upstream responses cached 60s server-side.</li>
     </ul>
   </section>
 </main>
