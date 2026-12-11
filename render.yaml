@@ -1,0 +1,18 @@
+# Render Blueprint for FillCheck.
+# Zero-dependency Node server; the CoinGecko key stays server-side.
+# COINGECKO_API_KEY uses `sync: false`, so Render asks for the value in the
+# dashboard during Blueprint setup — the key is never committed to this repo.
+services:
+  - type: web
+    name: fillcheck
+    runtime: node
+    plan: free
+    buildCommand: npm install --omit=dev
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: COINGECKO_API_KEY
+        sync: false

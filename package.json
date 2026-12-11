@@ -1,0 +1,13 @@
+{
+  "name": "fillcheck",
+  "version": "1.0.0",
+  "description": "FillCheck — Solana Slippage Autopsy. Compare every DEX fill of a Solana wallet against the pool market price at that minute. Data by CoinGecko.",
+  "type": "module",
+  "private": true,
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test.mjs"
+  },
+  "license": "MIT"
+}

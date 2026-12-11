@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FillCheck — Solana Slippage Autopsy</title>
+<meta name="description" content="Paste a Solana wallet. FillCheck compares every DEX fill against the pool market price at that minute and totals the hidden slippage cost. Data by CoinGecko.">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand"><span class="logo">FC</span>
+    <div><h1>FillCheck</h1><p>Solana Slippage Autopsy</p></div>
+  </div>
+  <div class="mode-pill" id="modePill">checking server…</div>
+</header>
+
+<main>
+  <section class="panel hero">
+    <h2>How much did your fills <em>actually</em> cost you?</h2>
+    <p class="lede">Paste a Solana wallet. FillCheck pulls its DEX trades from the CoinGecko onchain API,
+    compares each executed price with the pool's market price at that minute, and totals the hidden
+    slippage — in basis points and dollars, per DEX and per token. Every number traces back to a transaction.</p>
+    <form id="analyzeForm" autocomplete="off">
+      <input id="walletInput" type="text" inputmode="text" spellcheck="false"
+             placeholder="Solana wallet address (base58)" aria-label="Solana wallet address">
+      <button type="submit" id="analyzeBtn" class="primary">Run autopsy</button>
+      <button type="button" id="phantomBtn">Connect Phantom</button>
+      <button type="button" id="demoBtn">Load demo</button>
+    </form>
+    <p class="hint" id="formHint">Read-only. Phantom connect only reads your public address — no signing, no transactions.</p>
+    <div class="banner demo-banner" id="demoBanner" hidden>⚠ Illustrative demo data — not real trades. Numbers below are invented to show the interface and math.</div>
+    <div class="banner error-banner" id="errorBanner" hidden></div>
+    <div class="banner info-banner" id="infoBanner" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="kpis" id="kpis"></div>
+
+    <div class="grid2">
+      <section class="panel">
+        <h3>Cost by DEX</h3>
+        <div id="byDex"></div>
+      </section>
+      <section class="panel">
+        <h3>Cost by token</h3>
+        <div id="byToken"></div>
+      </section>
+    </div>
+
+    <section class="panel">
+      <h3>Worst fills <span class="sub">(ranked by USD hidden cost)</span></h3>
+      <div class="tablewrap"><table id="worstTable"></table></div>
+    </section>
+
+    <section class="panel">
+      <h3>All analyzed fills</h3>
+      <p class="sub" id="fillsMeta"></p>
+      <div class="tablewrap"><table id="fillsTable"></table></div>
+    </section>
+  </section>
+
+  <section class="panel methodology">
+    <h3>Methodology &amp; assumptions</h3>
+    <ul>
+      <li><strong>Trades:</strong> CoinGecko onchain wallet-trades endpoint for the pasted Solana wallet (Analyst plan). Executed price = the acquired asset's USD price on buys, the disposed asset's USD price on sells, as reported by CoinGecko.</li>
+      <li><strong>Benchmark:</strong> the <em>open</em> of the pool's 1-minute OHLCV candle (USD, base token) containing the trade — the market price at the start of that minute, before fills inside the minute move it. This is an approximation of arrival price, not a quote you were shown.</li>
+      <li><strong>Sign convention:</strong> positive bps = fill worse than benchmark (a cost). Buy: (executed − benchmark)/benchmark. Sell: (benchmark − executed)/benchmark. Negative = price improvement.</li>
+      <li><strong>USD cost</strong> = bps/10,000 × trade volume in USD. Volume is valued at executed prices, so this is a close approximation, not an exact counterfactual.</li>
+      <li><strong>Skipped, never invented:</strong> trades with missing/zero prices, no candle for their minute, anomalous flags, or whose asset is not the pool's base token (USD candles price the base token) are excluded and counted below the results.</li>
+      <li><strong>What this is not:</strong> it does not separate AMM price impact, LP/aggregator fees, MEV, or market movement inside the minute. A "cost" here means "worse than that minute's open", which bundles all of those. Slippage figures are FillCheck's own calculations, not CoinGecko fields.</li>
+      <li><strong>Caps:</strong> up to 200 most recent returned trades and 25 pools per analysis; responses cached 60s server-side.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <span>Data by <a href="https://www.coingecko.com" target="_blank" rel="noopener">CoinGecko</a></span>
+  <span class="dot">·</span><span>FillCheck calculations are our own, not CoinGecko fields</span>
+  <span class="dot">·</span><span>Built during the CoinGecko × Superteam Long Tail hackathon (from 1 Dec 2026)</span>
+</footer>
+<script src="/app.js"></script>
+</body>
+</html>
