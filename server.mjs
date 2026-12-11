@@ -154,7 +154,11 @@ const server = createServer(async (req, res) => {
     if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" });
 
     if (path.startsWith("/api/")) {
-      if (rateLimited(req.socket.remoteAddress ?? "?")) {
+      // Behind a host proxy (e.g. Render) every visitor shares one socket
+      // address, so key the bucket on the forwarded client IP when present.
+      // Health checks are exempt so the host's own pings never eat the budget.
+      const clientIp = req.headers["x-forwarded-for"]?.split(",")[0]?.trim() || req.socket.remoteAddress || "?";
+      if (path !== "/api/health" && rateLimited(clientIp)) {
         return sendJson(res, 429, { error: "Rate limit: too many requests, wait a minute." });
       }
       if (path === "/api/health") {
