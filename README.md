@@ -116,13 +116,18 @@ Captured against live CoinGecko data for the example wallet below.
 Wallet: `FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT`
 
 Captured live on **11 Dec 2026** from the CoinGecko onchain API (not demo
-data): 100 DEX trades returned, **99 fills analyzed, 1 skipped** (counted
-with its reason in the UI), roughly **$1,475 of volume**, roughly **$24.51 of
-net hidden cost**, about **+166 bps** versus the 1-minute candle-open
-benchmark. These are FillCheck calculations, not CoinGecko fields.
+data) — the run shown in the screenshots above: **100 DEX trades returned,
+100 fills analyzed, 0 skipped** (71 buys, 29 sells), **$2,619.44 of volume**,
+**$24.01 of net hidden cost** ($68.74 gross on losing fills, partly offset by
+price improvement), **+91.6 bps** volume-weighted versus the 1-minute
+candle-open benchmark. Pump.fun fills accounted for most of the cost; the
+major AMMs (Orca, Raydium, Meteora) came in near zero. These are FillCheck
+calculations, not CoinGecko fields.
 
-Expect the numbers to move if you run it again: the wallet keeps trading, the
-"recent trades" window rolls forward, and upstream data can be revised. The
+Expect the numbers to move if you run it again — a lot, and fast. This wallet
+trades like a bot (its 100 most recent trades spanned about nine seconds in
+the capture above), so the "recent trades" window rolls forward almost
+immediately, and upstream data can be revised. The
 point is that every fill behind the total is listed with its benchmark, its
 bps, and a Solscan link, so the arithmetic can be checked trade by trade.
 
