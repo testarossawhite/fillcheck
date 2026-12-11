@@ -201,21 +201,34 @@ http://localhost:3000/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT
 
 ## Deploying
 
-The app is a single zero-dependency Node server that must hold the API key
-server-side, so it needs a host that runs Node — static hosting (e.g. GitHub
-Pages) cannot work without exposing the key in the browser.
+The API key must stay server-side, so the app needs a host that runs Node —
+pure static hosting (e.g. GitHub Pages) cannot work without exposing the key
+in the browser. Every `/api/*` route lives in `api-core.mjs`, shared verbatim
+by both entry points, so no host gets a lesser version of the analysis:
 
-`render.yaml` in this repo is a Render Blueprint: free web service,
-`npm start`, health check on `/api/health`, and `COINGECKO_API_KEY` declared
-with `sync: false` so Render prompts for the value in its dashboard and the
-key is never committed. `Procfile` covers Procfile-based hosts the same way;
-set `COINGECKO_API_KEY` in the host's environment settings either way. The
-server binds `process.env.PORT` when the host provides one.
+- **Vercel** (the live demo path): import this repo, framework preset
+  "Other", no build command. `public/` is served statically and
+  `api/[...path].js` runs the API as a Node function. Add
+  `COINGECKO_API_KEY` under Project Settings → Environment Variables.
+  A hyperactive wallet takes 18–24 seconds of live CoinGecko calls
+  (45–63 upstream requests, 12 in flight), so `vercel.json` pins the
+  function's `maxDuration` to 300 seconds — the Hobby ceiling on Fluid
+  compute — instead of trusting a default.
+- **Long-lived Node** (`npm start`): `server.mjs` serves the same frontend
+  and API on `process.env.PORT`. `render.yaml` is a Render Blueprint
+  (health check on `/api/health`, `COINGECKO_API_KEY` with `sync: false` so
+  the dashboard prompts for it) and `Procfile` covers Procfile-based hosts.
+
+Either way the key is only ever read from the server environment and is
+never committed.
 
 ## Project layout
 
 ```
-server.mjs        Zero-dependency Node server: static files + CoinGecko proxy + /api/analyze
+api-core.mjs      Every /api/* route: CoinGecko proxy, /api/analyze, cache, rate limit
+server.mjs        Long-lived Node server: static files + api-core (local, Render, Procfile)
+api/[...path].js  Vercel serverless entry point: the same api-core, public/ served statically
+vercel.json       Function maxDuration 300s (live analysis takes 18-24s)
 lib.mjs           Pure math (normalize, benchmark, bps/USD, receipt, robust stats, chart series)
 sample.mjs        Deterministic, clearly-labeled illustrative demo data
 test.mjs          node:test suite for lib.mjs + sample
