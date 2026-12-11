@@ -2,6 +2,10 @@
 
 Charts show the market price. FillCheck shows what a wallet **actually paid**.
 
+**Live demo:** https://fillcheck-self.vercel.app
+**Demo video (2:33):** https://youtu.be/H0Hi-Df98Jc
+**Repo:** https://github.com/testarossawhite/fillcheck
+
 Paste a Solana wallet address (or click one of three public example wallets —
 very active, larger-volume, quiet — analyzed live). FillCheck pulls the
 wallet's DEX trades from the CoinGecko onchain API, re-prices every fill
@@ -196,7 +200,7 @@ Try it directly with a shareable deep link — `/?wallet=<solana-address>`
 pre-fills the input and runs the live analysis:
 
 ```
-http://localhost:3000/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT
+https://fillcheck-self.vercel.app/?wallet=FHpcNSe6tb2n15bAdq4BkeYWGyZKFD7yLYrH92ng7wCT
 ```
 
 ## Deploying
